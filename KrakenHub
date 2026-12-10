@@ -4,13 +4,6 @@ local PRESENCE_ENDPOINT = "https://loaders-three.vercel.app/api/v1/presence"
 local PAYLOAD_ENDPOINT = "https://loaders-three.vercel.app/api/v1/payload"
 local PRESENCE_INTERVAL = 10
 
--- === environment bootstrap ==================================================
--- An obfuscated loader runs the whole chunk inside a wrapper whose environment
--- is a sandbox table, so bare reads of request / task / loadstring / json come
--- back nil even though the executor really exposes them. Everything executor
--- specific is resolved here by walking the environments the wrapper leaves
--- open. A plain (non-obfuscated) run resolves on the first candidate and the
--- extra work is a handful of table reads.
 
 local ENV_CANDIDATES = (function()
     local list = {}
@@ -58,8 +51,7 @@ if GAME == nil then
     if ok then GAME = fallback end
 end
 
--- Printed when the sender cannot be found: tells the user which executor
--- globals survived obfuscation instead of a bare "request not available".
+
 local function envReport()
     local names = { "getgenv", "request", "http_request", "syn", "task", "json", "loadstring", "gethwid", "game" }
     local parts = {}
@@ -69,10 +61,7 @@ local function envReport()
     return table.concat(parts, " ")
 end
 
--- Returns false when the executor exposes no way to yield. Anything that loops
--- must stop on false: a loop that cannot wait turns into a request per frame, and
--- that is the freeze people report as "it hangs". There is no fallback busy-wait
--- on purpose.
+
 local function sleep(seconds)
     local taskLib = sharedGlobal("task")
     if type(taskLib) == "table" and type(taskLib.wait) == "function" then
@@ -92,8 +81,7 @@ local function sleep(seconds)
     return false
 end
 
--- Wall clock, not os.clock (which reports processor time and would not see a
--- blocking request at all). Resolved once so the pacing loop is a plain call.
+
 local now
 do
     local tickFn = sharedGlobal("tick")
@@ -108,9 +96,7 @@ do
     end
 end
 
--- Presence lives on its own thread or the payload never starts. Returns true
--- only when a thread was actually created, so a stripped environment skips
--- presence instead of blocking the main chunk forever.
+
 local function spawnThread(fn, ...)
     local taskLib = sharedGlobal("task")
     if type(taskLib) == "table" then
@@ -152,8 +138,6 @@ local function readKey()
     return (value:gsub("%s+", ""))
 end
 
--- Write into every candidate env: the next run may be a fresh sandbox that only
--- shares the executor's real globals with this one.
 local function writeKey(value)
     if type(value) ~= "string" or value == "" then return end
     for _, env in ipairs(ENV_CANDIDATES) do
@@ -161,8 +145,6 @@ local function writeKey(value)
     end
 end
 
--- One presence loop per process, even when the loader is re-executed. startPresence
--- re-reads this flag after an executor reload, so it lives on every candidate env.
 
 local JSON_LIB
 local function jsonLib()
@@ -217,8 +199,7 @@ local function decode(str)
 end
 
 
--- Executor names differ by build: request, http_request, syn.request, http.request.
--- Resolve by string so an obfuscated environment cannot hide the real global.
+
 local HTTP_SENDER_NAMES = { "request", "http_request", "httprequest", "request_async", "performrequest" }
 local HTTP_SENDER_TABLES = { "syn", "http", "krnl", "fluxus", "wearedevs", "httpspy" }
 
@@ -370,10 +351,6 @@ local function getJobId()
     return ""
 end
 
--- Which executor is running this loader. The bare globals may live in the game
--- sandbox, in getgenv(), or nowhere at all, so every probe goes through
--- sharedGlobal: a strict env metatable that errors on unknown globals would
--- otherwise kill the presence loop.
 local EXECUTOR_PROBES = { "identifyexecutor", "getexecutorname", "getexecutor", "getidentityexecutor" }
 
 local function getExecutor()
@@ -396,7 +373,7 @@ local function getExecutor()
 end
 
 
--- Presence: reports the player on join, keeps the row warm, polls admin commands.
+
 local function startPresence(token)
     if PRESENCE_ENDPOINT == "" then return end
     if type(token) ~= "string" or token == "" then
@@ -423,7 +400,7 @@ local function startPresence(token)
         if type(warn) == "function" then warn("[SecureKey] presence: Players service unavailable") end
         return
     end
-    -- Some executors fire before LocalPlayer is attached to the DataModel.
+
     for _ = 1, 150 do
         if players.LocalPlayer then break end
         sleep(0.1)
@@ -483,8 +460,7 @@ local function startPresence(token)
     local function teleportTo(position)
         if type(position) ~= "table" then return false end
 
-        -- Datatype globals are as hideable as the executor functions, so resolve
-        -- them by name; without them a Bring is impossible and we report false.
+
         local vectorClass = sharedGlobal("Vector3")
         local cframeClass = sharedGlobal("CFrame")
         if type(vectorClass) ~= "table" or type(cframeClass) ~= "table" then return false end
@@ -508,10 +484,7 @@ local function startPresence(token)
         return false
     end
 
-    -- Full-screen scare. ScreenGui goes to CoreGui when the executor can reach it
-    -- and PlayerGui when it cannot, so this works on locked-down clients too.
-    -- Every datatype global is resolved by name: an obfuscated chunk can lose
-    -- Instance / UDim2 / Enum even though the executor still exposes them.
+
     local function playJumpscare(config)
         if type(config) ~= "table" then return false end
 
@@ -559,8 +532,7 @@ local function startPresence(token)
             return screenGui
         end)
         if not okGui or not gui then
-            -- CoreGui parenting is the usual failure on executors without
-            -- elevated GUI access; retry once inside PlayerGui.
+
             local okFallback, fallback = pcall(function()
                 local playerGui = players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
                 if not playerGui then return nil end
@@ -627,9 +599,7 @@ local function startPresence(token)
         return true
     end
 
-    -- Admin pushes one of the owner's scripts at this client. Runs on its own
-    -- thread: the payload can be an infinite loop and presence has to keep
-    -- heartbeating or the player vanishes off the dashboard.
+
     local function runLiveScript(config)
         if type(config) ~= "table" then return false end
         local source = config.source
@@ -735,9 +705,7 @@ local function startPresence(token)
         end)
     end
 
-    -- Let the script body take the frame first. The join report is a full round
-    -- trip, and doing it before loadstring runs makes the whole loader feel like
-    -- it stalled before anything appeared.
+
     if not sleep(1) then
         if type(warn) == "function" then warn("[SecureKey] presence disabled: no task.wait/wait") end
         return
@@ -757,11 +725,7 @@ local function startPresence(token)
         end)
     end)
 
-    -- Paced by wall clock, not by a fixed sleep. Each presence request blocks the
-    -- client for the length of its round trip, so answering a slow reply with an
-    -- immediate timer is two hitches back to back. A reply that took longer than
-    -- the interval already served as the wait. Consecutive failures back off to a
-    -- minute so a bad mobile connection costs one request a minute, not four.
+
     local backoff = 0
     while true do
         if not players.LocalPlayer then break end
@@ -822,9 +786,7 @@ if statusCode and statusCode ~= 200 then
     return deny("NETWORK")
 end
 
--- The server owns the cadence. An owner whose dashboard pushes commands can ask
--- for a tighter loop; a script nobody administrates can be told to breathe. Both
--- without shipping a new loader.
+
 local requestedInterval = tonumber(result.presence_interval)
 if requestedInterval and requestedInterval >= 5 and requestedInterval <= 60 then
     PRESENCE_INTERVAL = requestedInterval
@@ -837,9 +799,6 @@ if type(loadFn) ~= "function" then
     return deny("LOAD_ERROR")
 end
 
--- The verify answer carries the body already, so this is one round trip. The
--- separate payload call is only for a server that answers with a token instead
--- (older deployment) or for a response that arrived without a body.
 local payloadCode = result.payload
 if payloadCode == nil or payloadCode == "" then
     payloadCode = result.source
